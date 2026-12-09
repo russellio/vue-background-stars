@@ -15,21 +15,52 @@ jobs:
         id: dependabot-metadata
         uses: dependabot/fetch-metadata@v3
 
+      # fetch-metadata has no output for install scripts. Dependabot flags
+      # them in the PR body instead, with a collapsible section titled
+      # "Install script changes" (e.g. cross-spawn 7.0.6 -> 7.1.2 in #228,
+      # which added a `prepare` script). The body is read through an env var,
+      # never interpolated into the script, because it embeds upstream
+      # release notes. A false positive only means a manual review.
+      - name: Check for install script changes
+        id: install-scripts
+        run: |
+          if printf '%s' "$PR_BODY" | grep -qiE '<summary>[[:space:]]*Install script changes'; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+
       # Allowlist, not denylist. `update-type` is the empty string whenever
       # fetch-metadata cannot classify the PR, and `!= 'semver-major'` would
       # treat that as safe. Enumerating what may merge makes an unrecognised
       # value fall through to manual review instead.
       - name: Enable auto-merge (patch and minor only)
         if: |
-          steps.dependabot-metadata.outputs.update-type == 'version-update:semver-patch' ||
-          steps.dependabot-metadata.outputs.update-type == 'version-update:semver-minor'
+          steps.install-scripts.outputs.changed == 'false' && (
+            steps.dependabot-metadata.outputs.update-type == 'version-update:semver-patch' ||
+            steps.dependabot-metadata.outputs.update-type == 'version-update:semver-minor'
+          )
         run: gh pr merge --auto --squash "$PR_URL"
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Dependabot can rewrite a PR (rebase/recreate) and add the flag after
+      # auto-merge was already enabled on an earlier run, so turn it off.
+      - name: Hold for review (install script changes)
+        if: steps.install-scripts.outputs.changed == 'true'
+        run: |
+          gh pr merge --disable-auto "$PR_URL" || true
+          gh pr comment "$PR_URL" --body "⚠️ Not auto-merged — Dependabot reports install script changes in this update. Review the package's install scripts before merging."
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Flag for manual review
         if: |
+          steps.install-scripts.outputs.changed == 'false' &&
           steps.dependabot-metadata.outputs.update-type != 'version-update:semver-patch' &&
           steps.dependabot-metadata.outputs.update-type != 'version-update:semver-minor'
         run: |
