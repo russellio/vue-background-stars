@@ -1,0 +1,6 @@
+# Security overrides for dev-only transitive deps (Dependabot alerts 83, 84, 86, 88, 89).
+# js-beautify 2.0.3 (via @vue/test-utils) pins glob ^13 and editorconfig ^3 -> minimatch 10.x,
+# and has no newer release. Those modules load only in js-beautify's CLI, which tests never call.
+overrides:
+  "glob@<14.0.6": "^14.0.9"
+  "minimatch@<11.0.10": "^11.0.12"
